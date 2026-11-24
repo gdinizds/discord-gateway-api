@@ -268,6 +268,46 @@ public class DiscordEventListenerTest {
         assertThat(captor.getValue().eventType()).isEqualTo("INTERACTION_BUTTON");
     }
 
+    @Test
+    void attachmentRelayFailureStillPropagatesMessageWithoutAttachments() {
+        var event = mock(MessageReceivedEvent.class);
+        var author = mock(User.class);
+        var guild = mock(Guild.class);
+        var message = mock(Message.class);
+        var channel = mock(MessageChannelUnion.class);
+        var attachment = mock(Message.Attachment.class);
+
+        when(event.isFromGuild()).thenReturn(true);
+        when(event.getAuthor()).thenReturn(author);
+        when(event.getGuild()).thenReturn(guild);
+        when(event.getMessage()).thenReturn(message);
+        when(event.getChannel()).thenReturn(channel);
+        when(author.isBot()).thenReturn(false);
+        when(author.getId()).thenReturn("user-1");
+        when(guild.getId()).thenReturn("guild-1");
+        when(guild.getName()).thenReturn("Guild 1");
+        when(guild.getBoostTier()).thenReturn(Guild.BoostTier.NONE);
+        when(channel.getId()).thenReturn("channel-1");
+        when(message.getId()).thenReturn("msg-att-fail");
+        when(message.getContentRaw()).thenReturn("Message with broken image");
+        when(message.getAttachments()).thenReturn(List.of(attachment));
+        when(attachment.getUrl()).thenReturn("https://cdn.discordapp.com/attachments/1/2/image.png");
+        when(attachment.getFileName()).thenReturn("image.png");
+        when(attachment.getSize()).thenReturn(1024);
+        when(guildConfigService.isRelayEnabled("guild-1")).thenReturn(true);
+        when(attachmentRelayService.relayAll(anyList(), eq("guild-1"), eq("msg-att-fail"), anyLong()))
+                .thenThrow(new com.discord.gateway.model.AttachmentRelayException("Failed to relay attachment: image.png"));
+
+        listener.onMessageReceived(event);
+
+        var captor = ArgumentCaptor.forClass(DiscordEventPayload.class);
+        verify(eventRouter).route(captor.capture(), isNull());
+        verify(inboundEventLogService).log(captor.getValue());
+        assertThat(captor.getValue().attachments()).isEmpty();
+        assertThat(meterRegistry.counter("discord.gateway.attachments.relay_failed", "type", "MESSAGE_CREATED").count())
+                .isEqualTo(1.0);
+    }
+
     private SlashCommandInteractionEvent slashEvent() {
         var event = mock(SlashCommandInteractionEvent.class);
         var guild = mock(Guild.class);

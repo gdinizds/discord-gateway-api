@@ -129,14 +129,20 @@ public class AttachmentRelayService {
             for (int attempt = 1; attempt <= maxAttempts; attempt++) {
                 try {
                     garageCb.executeCallable(() -> {
-                        try (var rawStream = downloader.download(discordUrl)) {
-                            if (sizeBytes > 0) {
-                                var stream = new ValidatingInputStream(rawStream, sizeBytes);
+                        try (var downloaded = downloader.downloadWithMetadata(discordUrl)) {
+                            long httpContentLength = downloaded.contentLength();
+                            if (httpContentLength > maxSize) {
+                                meterRegistry.counter("discord.gateway.attachments.discarded", "reason", "size_limit").increment();
+                                throw new AttachmentRelayException(
+                                        "Attachment '%s' size %d exceeds limit %d".formatted(filename, httpContentLength, maxSize));
+                            }
+                            if (httpContentLength > 0) {
+                                var stream = new ValidatingInputStream(downloaded.stream(), httpContentLength);
                                 s3Client.putObject(
-                                        PutObjectRequest.builder().bucket(bucket).key(key).contentLength(sizeBytes).build(),
-                                        RequestBody.fromInputStream(stream, sizeBytes));
+                                        PutObjectRequest.builder().bucket(bucket).key(key).contentLength(httpContentLength).build(),
+                                        RequestBody.fromInputStream(stream, httpContentLength));
                             } else {
-                                byte[] bytes = rawStream.readNBytes((int) maxSize + 1);
+                                byte[] bytes = downloaded.stream().readNBytes((int) maxSize + 1);
                                 if (bytes.length > maxSize) {
                                     meterRegistry.counter("discord.gateway.attachments.discarded", "reason", "size_limit").increment();
                                     throw new AttachmentRelayException(

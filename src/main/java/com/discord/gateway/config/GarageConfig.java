@@ -6,8 +6,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -72,50 +74,62 @@ public class GarageConfig {
                 .connectTimeout(Duration.ofMillis(CONNECT_TIMEOUT_MS))
                 .build();
 
-        return url -> {
-            try {
-                URI uri = URI.create(url);
-                if (isDiscordCdn(uri)) {
-                    if (!"https".equalsIgnoreCase(uri.getScheme())) {
-                        throw new IOException("Insecure scheme: HTTPS required for Discord CDN");
-                    }
-                    validateHostNotPrivate(uri.getHost());
-                    HttpRequest request = HttpRequest.newBuilder(uri)
-                            .timeout(Duration.ofMillis(READ_TIMEOUT_MS))
-                            .header("User-Agent", "DiscordBot (Gateway, 1.0)")
-                            .GET()
-                            .build();
-                    HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-                    if (response.statusCode() >= 300 && response.statusCode() < 400) {
-                        throw new IOException("HTTP redirect blocked for security: " + response.statusCode());
-                    }
-                    if (response.statusCode() >= 400) {
-                        throw new IOException("HTTP request failed with status: " + response.statusCode());
-                    }
-                    return response.body();
-                }
+        return new AttachmentDownloader() {
+            @Override
+            public InputStream download(String url) throws IOException {
+                return downloadWithMetadata(url).stream();
+            }
 
-                String path = uri.getRawPath();
-                if (path == null) throw new IOException("Cannot parse bucket/key from URL: " + url);
-                if (path.startsWith("/")) path = path.substring(1);
-                int slash = path.indexOf('/');
-                if (slash < 0) throw new IOException("Cannot parse bucket/key from URL: " + url);
-                String extractedBucket = path.substring(0, slash);
-                if (this.bucket != null && !this.bucket.isBlank() && !this.bucket.equals(extractedBucket)) {
-                    throw new IOException("Unauthorized bucket: " + extractedBucket);
+            @Override
+            public DownloadedAttachment downloadWithMetadata(String url) throws IOException {
+                try {
+                    URI uri = URI.create(url);
+                    if (isDiscordCdn(uri)) {
+                        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                            throw new IOException("Insecure scheme: HTTPS required for Discord CDN");
+                        }
+                        validateHostNotPrivate(uri.getHost());
+                        HttpRequest request = HttpRequest.newBuilder(uri)
+                                .timeout(Duration.ofMillis(READ_TIMEOUT_MS))
+                                .header("User-Agent", "DiscordBot (Gateway, 1.0)")
+                                .GET()
+                                .build();
+                        HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                        if (response.statusCode() >= 300 && response.statusCode() < 400) {
+                            throw new IOException("HTTP redirect blocked for security: " + response.statusCode());
+                        }
+                        if (response.statusCode() >= 400) {
+                            throw new IOException("HTTP request failed with status: " + response.statusCode());
+                        }
+                        long contentLength = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
+                        return new DownloadedAttachment(response.body(), contentLength);
+                    }
+
+                    String path = uri.getRawPath();
+                    if (path == null) throw new IOException("Cannot parse bucket/key from URL: " + url);
+                    if (path.startsWith("/")) path = path.substring(1);
+                    int slash = path.indexOf('/');
+                    if (slash < 0) throw new IOException("Cannot parse bucket/key from URL: " + url);
+                    String extractedBucket = path.substring(0, slash);
+                    if (bucket != null && !bucket.isBlank() && !bucket.equals(extractedBucket)) {
+                        throw new IOException("Unauthorized bucket: " + extractedBucket);
+                    }
+                    String key = URLDecoder.decode(path.substring(slash + 1), StandardCharsets.UTF_8);
+                    if (key.contains("..") || key.startsWith("/")) {
+                        throw new IOException("Invalid object key (path traversal detected): " + key);
+                    }
+                    ResponseInputStream<GetObjectResponse> s3Stream = s3Client.getObject(req -> req.bucket(extractedBucket).key(key));
+                    GetObjectResponse s3Meta = s3Stream.response();
+                    long contentLength = (s3Meta != null && s3Meta.contentLength() != null) ? s3Meta.contentLength() : -1L;
+                    return new DownloadedAttachment(s3Stream, contentLength);
+                } catch (IOException e) {
+                    throw e;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Download interrupted: " + url, e);
+                } catch (Exception e) {
+                    throw new IOException("Failed to download attachment: " + url, e);
                 }
-                String key = URLDecoder.decode(path.substring(slash + 1), StandardCharsets.UTF_8);
-                if (key.contains("..") || key.startsWith("/")) {
-                    throw new IOException("Invalid object key (path traversal detected): " + key);
-                }
-                return (InputStream) s3Client.getObject(req -> req.bucket(extractedBucket).key(key));
-            } catch (IOException e) {
-                throw e;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IOException("Download interrupted: " + url, e);
-            } catch (Exception e) {
-                throw new IOException("Failed to download attachment: " + url, e);
             }
         };
     }

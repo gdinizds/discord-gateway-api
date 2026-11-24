@@ -113,7 +113,6 @@ public class DiscordEventListener extends ListenerAdapter {
         try {
             List<String> relayedUrls = relayAttachments(
                     event.getMessage().getAttachments(), event.getGuild(), messageId, "MESSAGE_CREATED");
-            if (relayedUrls == null) return;
             MDC.put("has_attachments", String.valueOf(!relayedUrls.isEmpty()));
 
             var payload = new DiscordEventPayload(
@@ -138,7 +137,6 @@ public class DiscordEventListener extends ListenerAdapter {
         try {
             List<String> relayedUrls = relayAttachments(
                     event.getMessage().getAttachments(), event.getGuild(), messageId, "MESSAGE_COMMAND");
-            if (relayedUrls == null) return;
             MDC.put("has_attachments", String.valueOf(!relayedUrls.isEmpty()));
 
             var payload = new DiscordEventPayload(
@@ -172,7 +170,6 @@ public class DiscordEventListener extends ListenerAdapter {
 
             List<String> relayedUrls = relayAttachments(
                     event.getMessage().getAttachments(), event.getGuild(), messageId, "MESSAGE_UPDATED");
-            if (relayedUrls == null) return;
             MDC.put("has_attachments", String.valueOf(!relayedUrls.isEmpty()));
 
             var payload = new DiscordEventPayload(
@@ -505,10 +502,10 @@ public class DiscordEventListener extends ListenerAdapter {
         try {
             return attachmentRelayService.relayAll(sources, guildId, messageId, tierMaxSizeBytes);
         } catch (AttachmentRelayException e) {
-            log.warn("Attachment relay failed — event discarded [eventType={}, messageId={}]", eventType, messageId, e);
-            meterRegistry.counter("discord.gateway.events.discarded",
-                    "type", eventType, "reason", "attachment_relay_failure").increment();
-            return null;
+            log.warn("Attachment relay failed — continuing without attachments [eventType={}, messageId={}]",
+                    eventType, messageId, e);
+            meterRegistry.counter("discord.gateway.attachments.relay_failed", "type", eventType).increment();
+            return List.of();
         }
     }
 

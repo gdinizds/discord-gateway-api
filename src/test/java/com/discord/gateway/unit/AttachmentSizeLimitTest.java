@@ -130,7 +130,22 @@ class AttachmentSizeLimitTest {
 
     @Test
     void knownSizeIsStreamedWithDeclaredContentLength() {
-        relayService.relay("https://cdn.discordapp.com/a.txt", "a.txt", 5L, "guild-1", "msg-7", 0L);
+        var metadataRelay = new AttachmentRelayService(
+                new com.discord.gateway.relay.AttachmentDownloader() {
+                    @Override
+                    public java.io.InputStream download(String url) {
+                        return new ByteArrayInputStream("bytes".getBytes());
+                    }
+
+                    @Override
+                    public DownloadedAttachment downloadWithMetadata(String url) {
+                        return new DownloadedAttachment(new ByteArrayInputStream("bytes".getBytes()), 5L);
+                    }
+                },
+                s3Client, CircuitBreaker.ofDefaults("garage-meta"), guildConfigRepository,
+                new SimpleMeterRegistry(), DEFAULT_MAX, "discord-attachments", "http://192.168.10.96");
+
+        metadataRelay.relay("https://cdn.discordapp.com/a.txt", "a.txt", 5L, "guild-1", "msg-7", 0L);
 
         ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.forClass(PutObjectRequest.class);
         ArgumentCaptor<RequestBody> body = ArgumentCaptor.forClass(RequestBody.class);
@@ -138,6 +153,40 @@ class AttachmentSizeLimitTest {
         assertThat(request.getValue().key()).isEqualTo("guild-1/msg-7/a.txt");
         assertThat(request.getValue().contentLength()).isEqualTo(5L);
         assertThat(body.getValue().optionalContentLength()).contains(5L);
+    }
+
+    @Test
+    void cdnOptimizedSmallerContentLengthSucceedsDespiteLargerGatewaySize() {
+        byte[] cdnOptimizedPng = new byte[7156];
+        var cdnRelay = new AttachmentRelayService(
+                new com.discord.gateway.relay.AttachmentDownloader() {
+                    @Override
+                    public java.io.InputStream download(String url) {
+                        return new ByteArrayInputStream(cdnOptimizedPng);
+                    }
+
+                    @Override
+                    public DownloadedAttachment downloadWithMetadata(String url) {
+                        return new DownloadedAttachment(new ByteArrayInputStream(cdnOptimizedPng), 7156L);
+                    }
+                },
+                s3Client, CircuitBreaker.ofDefaults("garage-cdn"), guildConfigRepository,
+                new SimpleMeterRegistry(), DEFAULT_MAX, "discord-attachments", "http://192.168.10.96");
+
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenAnswer(inv -> {
+                    RequestBody body = inv.getArgument(1);
+                    byte[] read = body.contentStreamProvider().newStream().readAllBytes();
+                    assertThat(read).hasSize(7156);
+                    return null;
+                });
+
+        String result = cdnRelay.relay("https://cdn.discordapp.com/image.png", "image.png", 8234L, "guild-1", "msg-cdn", 0L);
+        assertThat(result).isEqualTo("http://192.168.10.96/discord-attachments/guild-1/msg-cdn/image.png");
+
+        ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.forClass(PutObjectRequest.class);
+        verify(s3Client).putObject(request.capture(), any(RequestBody.class));
+        assertThat(request.getValue().contentLength()).isEqualTo(7156L);
     }
 
     @Test
@@ -221,7 +270,17 @@ class AttachmentSizeLimitTest {
     @Test
     void truncatedStreamThrowsAndFailsRelay() {
         var customRelay = new AttachmentRelayService(
-                url -> new ByteArrayInputStream("bytes".getBytes()),
+                new com.discord.gateway.relay.AttachmentDownloader() {
+                    @Override
+                    public java.io.InputStream download(String url) {
+                        return new ByteArrayInputStream("bytes".getBytes());
+                    }
+
+                    @Override
+                    public DownloadedAttachment downloadWithMetadata(String url) {
+                        return new DownloadedAttachment(new ByteArrayInputStream("bytes".getBytes()), 10L);
+                    }
+                },
                 s3Client,
                 CircuitBreaker.ofDefaults("garage-test"),
                 guildConfigRepository,
