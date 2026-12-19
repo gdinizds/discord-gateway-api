@@ -239,7 +239,8 @@ class DiscordResponseExecutorTest {
     void replyWithComponentsV2SendsComponentTreeWithFlag() {
         var msgAction = mock(WebhookMessageCreateAction.class);
         when(hook.sendMessageComponents(any(Collection.class))).thenReturn(msgAction);
-        when(msgAction.submit()).thenReturn(CompletableFuture.completedFuture(message("sent-v2", "chan-1")));
+        var sent = message("sent-v2", "chan-1");
+        when(msgAction.submit()).thenReturn(CompletableFuture.completedFuture(sent));
 
         var payload = new OutboundResponsePayload(
                 "REPLY", "token123", null, null, null, null, null, true, "corr-v2",
@@ -266,7 +267,8 @@ class DiscordResponseExecutorTest {
     void updateWithComponentsV2ReplacesOriginal() {
         var editAction = mock(WebhookMessageEditAction.class);
         when(hook.editOriginalComponents(any(Collection.class))).thenReturn(editAction);
-        when(editAction.submit()).thenReturn(CompletableFuture.completedFuture(message("msg123", "chan-1")));
+        var edited = message("msg123", "chan-1");
+        when(editAction.submit()).thenReturn(CompletableFuture.completedFuture(edited));
 
         var payload = new OutboundResponsePayload(
                 "UPDATE_MESSAGE", "token123", "msg123", null, null, null, null, true, "corr-v2",
