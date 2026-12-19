@@ -6,17 +6,20 @@ import com.discord.gateway.model.OutboundResponsePayload;
 import com.discord.gateway.relay.AttachmentDownloader;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.components.MessageTopLevelComponent;
+import net.dv8tion.jda.api.components.actionrow.ActionRow;
+import net.dv8tion.jda.api.components.actionrow.ActionRowChildComponent;
+import net.dv8tion.jda.api.components.buttons.Button;
+import net.dv8tion.jda.api.components.buttons.ButtonStyle;
+import net.dv8tion.jda.api.components.utils.ComponentDeserializer;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.interactions.InteractionHook;
-import net.dv8tion.jda.api.interactions.components.ActionRow;
-import net.dv8tion.jda.api.interactions.components.ItemComponent;
-import net.dv8tion.jda.api.interactions.components.LayoutComponent;
-import net.dv8tion.jda.api.interactions.components.buttons.Button;
-import net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle;
 import net.dv8tion.jda.api.requests.RestAction;
+import net.dv8tion.jda.api.requests.restaction.MessageCreateAction;
 import net.dv8tion.jda.api.utils.FileUpload;
+import net.dv8tion.jda.api.utils.data.DataObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +27,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -96,6 +100,16 @@ public class DiscordResponseExecutor {
     }
 
     private DispatchResult sendViaHook(InteractionHook hook, OutboundResponsePayload payload, boolean ephemeral) {
+        if (payload.usesComponentsV2()) {
+            var files = openFiles(payload.attachments());
+            var action = hook.sendMessageComponents(buildComponentsV2(payload.components(), files));
+            action.useComponentsV2(true);
+            if (ephemeral) action.setEphemeral(true);
+            if (!files.isEmpty()) action.addFiles(files);
+            return await(action, () -> hook.sendMessage("Ocorreu uma falha ao enviar a resposta.")
+                    .setEphemeral(true).queue(null, e -> log.warn("Failed to send hook error fallback", e)));
+        }
+
         var action = hook.sendMessage(text(payload));
         if (ephemeral) action.setEphemeral(true);
 
@@ -113,6 +127,16 @@ public class DiscordResponseExecutor {
     }
 
     private DispatchResult editViaHook(InteractionHook hook, OutboundResponsePayload payload) {
+        if (payload.usesComponentsV2()) {
+            var files = openFiles(payload.attachments());
+            var action = hook.editOriginalComponents(buildComponentsV2(payload.components(), files));
+            action.useComponentsV2(true);
+            action.setReplace(true);
+            if (!files.isEmpty()) action.setFiles(files);
+            return await(action, () -> hook.sendMessage("Ocorreu uma falha ao editar a resposta.")
+                    .setEphemeral(true).queue(null, e -> log.warn("Failed to send hook error fallback", e)));
+        }
+
         var action = hook.editOriginal(text(payload));
 
         var embeds = buildEmbeds(payload.embeds());
@@ -142,19 +166,27 @@ public class DiscordResponseExecutor {
     }
 
     private DispatchResult sendViaChannel(GuildMessageChannel channel, OutboundResponsePayload payload) {
-        var action = channel.sendMessage(text(payload));
+        MessageCreateAction action;
+        if (payload.usesComponentsV2()) {
+            var files = openFiles(payload.attachments());
+            action = channel.sendMessageComponents(buildComponentsV2(payload.components(), files));
+            action.useComponentsV2(true);
+            if (!files.isEmpty()) action.addFiles(files);
+        } else {
+            action = channel.sendMessage(text(payload));
+
+            var embeds = buildEmbeds(payload.embeds());
+            if (!embeds.isEmpty()) action.addEmbeds(embeds);
+
+            var files = openFiles(payload.attachments());
+            if (!files.isEmpty()) action.addFiles(files);
+
+            var components = buildComponents(payload.components());
+            if (!components.isEmpty()) action.setComponents(components);
+        }
         if (payload.messageId() != null) {
             action.setMessageReference(payload.messageId()).failOnInvalidReply(false);
         }
-
-        var embeds = buildEmbeds(payload.embeds());
-        if (!embeds.isEmpty()) action.addEmbeds(embeds);
-
-        var files = openFiles(payload.attachments());
-        if (!files.isEmpty()) action.addFiles(files);
-
-        var components = buildComponents(payload.components());
-        if (!components.isEmpty()) action.setComponents(components);
 
         var result = await(action, () -> {
             var fallback = channel.sendMessage("Ocorreu uma falha ao enviar a resposta.");
@@ -169,6 +201,16 @@ public class DiscordResponseExecutor {
 
     private DispatchResult editViaChannel(GuildMessageChannel channel, OutboundResponsePayload payload) {
         String targetId = botMessageRegistry.getBotMessageId(payload.messageId()).orElse(payload.messageId());
+        if (payload.usesComponentsV2()) {
+            var files = openFiles(payload.attachments());
+            var action = channel.editMessageComponentsById(targetId, buildComponentsV2(payload.components(), files));
+            action.useComponentsV2(true);
+            action.setReplace(true);
+            if (!files.isEmpty()) action.setFiles(files);
+            return await(action, () -> channel.sendMessage("Ocorreu uma falha ao editar a resposta.")
+                    .queue(null, e -> log.warn("Failed to send channel error fallback", e)));
+        }
+
         var action = channel.editMessageById(targetId, text(payload));
 
         var embeds = buildEmbeds(payload.embeds());
@@ -260,12 +302,45 @@ public class DiscordResponseExecutor {
         return files;
     }
 
-    private List<LayoutComponent> buildComponents(List<Map<String, Object>> componentMaps) {
+    private List<MessageTopLevelComponent> buildComponentsV2(List<Map<String, Object>> componentMaps,
+                                                             List<FileUpload> files) {
+        List<DataObject> data = new ArrayList<>(componentMaps.size());
+        for (var map : componentMaps) {
+            var object = DataObject.empty();
+            for (var entry : map.entrySet()) {
+                object.put(entry.getKey(), deepCopy(entry.getValue()));
+            }
+            data.add(object);
+        }
+        return new ComponentDeserializer(files)
+                .deserializeAs(MessageTopLevelComponent.class, data)
+                .toList();
+    }
+
+    private static Object deepCopy(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((k, v) -> copy.put(String.valueOf(k), deepCopy(v)));
+            if (copy.get("type") instanceof Number type && type.intValue() == 2
+                    && copy.get("style") instanceof String style) {
+                copy.put("style", buttonStyle(style).getKey());
+            }
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            list.forEach(v -> copy.add(deepCopy(v)));
+            return copy;
+        }
+        return value;
+    }
+
+    private List<ActionRow> buildComponents(List<Map<String, Object>> componentMaps) {
         if (componentMaps == null || componentMaps.isEmpty()) return List.of();
-        List<LayoutComponent> rows = new ArrayList<>();
+        List<ActionRow> rows = new ArrayList<>();
         for (var rowMap : componentMaps) {
             if (rowMap.get("components") instanceof List<?> items) {
-                List<ItemComponent> buttons = new ArrayList<>();
+                List<ActionRowChildComponent> buttons = new ArrayList<>();
                 for (var item : items) {
                     if (item instanceof Map<?, ?> btn) {
                         String id = btn.get("custom_id") instanceof String s ? s : (btn.get("id") instanceof String s2 ? s2 : null);
@@ -280,21 +355,9 @@ public class DiscordResponseExecutor {
                         } else {
                             ButtonStyle bs = ButtonStyle.PRIMARY;
                             if (styleObj instanceof Number n) {
-                                bs = switch (n.intValue()) {
-                                    case 2 -> ButtonStyle.SECONDARY;
-                                    case 3 -> ButtonStyle.SUCCESS;
-                                    case 4 -> ButtonStyle.DANGER;
-                                    case 5 -> ButtonStyle.LINK;
-                                    default -> ButtonStyle.PRIMARY;
-                                };
+                                bs = buttonStyle(n.intValue());
                             } else if (styleObj instanceof String s) {
-                                bs = switch (s.toUpperCase()) {
-                                    case "SECONDARY" -> ButtonStyle.SECONDARY;
-                                    case "SUCCESS" -> ButtonStyle.SUCCESS;
-                                    case "DANGER" -> ButtonStyle.DANGER;
-                                    case "LINK" -> ButtonStyle.LINK;
-                                    default -> ButtonStyle.PRIMARY;
-                                };
+                                bs = buttonStyle(s);
                             }
                             button = Button.of(bs, id != null ? id : "btn", label);
                         }
@@ -310,5 +373,25 @@ public class DiscordResponseExecutor {
             }
         }
         return rows;
+    }
+
+    private static ButtonStyle buttonStyle(int key) {
+        return switch (key) {
+            case 2 -> ButtonStyle.SECONDARY;
+            case 3 -> ButtonStyle.SUCCESS;
+            case 4 -> ButtonStyle.DANGER;
+            case 5 -> ButtonStyle.LINK;
+            default -> ButtonStyle.PRIMARY;
+        };
+    }
+
+    private static ButtonStyle buttonStyle(String name) {
+        return switch (name.toUpperCase()) {
+            case "SECONDARY" -> ButtonStyle.SECONDARY;
+            case "SUCCESS" -> ButtonStyle.SUCCESS;
+            case "DANGER" -> ButtonStyle.DANGER;
+            case "LINK" -> ButtonStyle.LINK;
+            default -> ButtonStyle.PRIMARY;
+        };
     }
 }

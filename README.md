@@ -1,7 +1,7 @@
 [![Java](https://img.shields.io/badge/Java-25-orange?logo=openjdk)](https://openjdk.org/)
 [![Oracle GraalVM](https://img.shields.io/badge/Oracle%20GraalVM%20(GFTC)-JDK%2025-red?logo=graalvm)](https://www.graalvm.org/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.0.9-brightgreen?logo=springboot)](https://spring.io/projects/spring-boot)
-[![JDA](https://img.shields.io/badge/JDA-5.2.1-blue)](https://github.com/discord-jda/JDA)
+[![JDA](https://img.shields.io/badge/JDA-6.8.0-blue)](https://github.com/discord-jda/JDA)
 [![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka%20%2F%20Redpanda-3--Node%20Cluster-black?logo=apachekafka)](https://kafka.apache.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL%20%2F%20pg__partman-18-blue?logo=postgresql)](https://www.postgresql.org/)
 [![Storage](https://img.shields.io/badge/S3%20%2F%20Garage-Object--Storage-red)](https://garagehq.deuxfleurs.fr/)
@@ -383,6 +383,39 @@ Publicado pelos bots no tópico `discord.gateway.responses`:
 | `DEFERRED_REPLY` | Edição da mensagem inicial após `deferReply()` | Requer `interactionToken` |
 | `UPDATE_MESSAGE` | Edição de mensagem existente em canal ou componente | Requer `messageId` |
 | `DEFERRED_UPDATE` | Edição após defer em componentes | Requer `messageId` |
+
+#### Components V2
+
+O gateway aceita os dois formatos de mensagem do Discord no mesmo envelope:
+
+- **Legado (embeds):** `content`, `embeds` e `components` com `ActionRow` (type `1`) de botões. Continua funcionando sem nenhuma mudança nos bots existentes.
+- **Components V2:** `components` recebe a árvore crua da API do Discord (`Container` 17, `Section` 9, `TextDisplay` 10, `Thumbnail` 11, `MediaGallery` 12, `File` 13, `Separator` 14, `ActionRow` 1) e o gateway envia com a flag `IS_COMPONENTS_V2`.
+
+O modo V2 é ativado quando `componentsV2` é `true` ou, se o campo for omitido, quando algum componente de topo usa um tipo exclusivo do V2. Nesse modo `content` e `embeds` precisam estar vazios (o payload vai para a DLT caso contrário), e edições substituem a mensagem inteira, o que permite converter uma mensagem antiga com embed para V2. Anexos podem ser referenciados nos componentes por `attachment://<name>`. Em botões, `style` aceita o número da API ou o nome (`PRIMARY`, `SECONDARY`, `SUCCESS`, `DANGER`, `LINK`).
+
+```json
+{
+  "responseType": "REPLY",
+  "interactionToken": "a1b2c3d4...",
+  "correlationId": "018f2c3d-7a1b-7e2c-9d4e-5f6a7b8c9d0e",
+  "finished": true,
+  "componentsV2": true,
+  "components": [
+    {
+      "type": 17,
+      "accent_color": 3901635,
+      "components": [
+        { "type": 10, "content": "## Status da Análise" },
+        { "type": 14, "divider": true, "spacing": 1 },
+        { "type": 10, "content": "Processamento concluído com sucesso." },
+        { "type": 1, "components": [
+          { "type": 2, "style": 2, "custom_id": "analise:detalhes", "label": "Detalhes" }
+        ] }
+      ]
+    }
+  ]
+}
+```
 
 ### 4. Envelope de Comandos (`BotCommandPayload`)
 Publicado no tópico `discord.gateway.commands` para sincronizar comandos com o Discord:

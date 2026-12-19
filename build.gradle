@@ -22,7 +22,7 @@ repositories {
 }
 
 ext {
-    jdaVersion        = '5.2.1'
+    jdaVersion        = '6.8.0'
     resilience4jVersion = '2.3.0'
     awsSdkVersion     = '2.29.50'
     uuidGeneratorVersion = '5.1.0'

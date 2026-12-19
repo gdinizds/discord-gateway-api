@@ -5,6 +5,9 @@ import com.discord.gateway.model.OutboundResponsePayload;
 import com.discord.gateway.model.PayloadValidationException;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -121,5 +124,42 @@ class ResponseValidatorTest {
                 "UPDATE_MESSAGE", null, null, "800000000000000001", "Content", null, null, null, null);
         assertThatThrownBy(() -> validator.validate(payload, "{}"))
                 .isInstanceOf(PayloadValidationException.class);
+    }
+    @Test
+    void componentsV2PayloadWithoutContentPasses() {
+        var payload = new OutboundResponsePayload(
+                "REPLY", "token123", null, null, null, null, null, true, "corr-id",
+                List.of(Map.of("type", 17, "components", List.of(Map.of("type", 10, "content", "oi")))), true);
+        assertThatNoException().isThrownBy(() -> validator.validate(payload, "{}"));
+    }
+
+    @Test
+    void componentsV2WithEmbedsIsRejected() {
+        var payload = new OutboundResponsePayload(
+                "REPLY", "token123", null, null, "texto", List.of(Map.of("title", "x")), null, true, "corr-id",
+                List.of(Map.of("type", 10, "content", "oi")), null);
+        assertThatThrownBy(() -> validator.validate(payload, "{}"))
+                .isInstanceOf(PayloadValidationException.class)
+                .satisfies(ex -> assertThat(((PayloadValidationException) ex).getMissingFields())
+                        .containsExactly("content", "embeds"));
+    }
+
+    @Test
+    void componentsV2FlagWithoutComponentsIsRejected() {
+        var payload = new OutboundResponsePayload(
+                "REPLY", "token123", null, null, "texto", null, null, true, "corr-id", null, true);
+        assertThatThrownBy(() -> validator.validate(payload, "{}"))
+                .isInstanceOf(PayloadValidationException.class)
+                .satisfies(ex -> assertThat(((PayloadValidationException) ex).getMissingFields())
+                        .contains("components"));
+    }
+
+    @Test
+    void legacyEmbedWithActionRowStaysV1() {
+        var payload = new OutboundResponsePayload(
+                "REPLY", "token123", null, null, null, List.of(Map.of("title", "x")), null, true, "corr-id",
+                List.of(Map.of("type", 1, "components", List.of(Map.of("type", 2, "custom_id", "a", "label", "A")))));
+        assertThat(payload.usesComponentsV2()).isFalse();
+        assertThatNoException().isThrownBy(() -> validator.validate(payload, "{}"));
     }
 }

@@ -51,9 +51,24 @@ public class ResponseValidator {
             missing.add("components");
         }
 
+        if (Boolean.TRUE.equals(payload.componentsV2()) && !payload.hasComponents()
+                && CONTENT_REQUIRED_TYPES.contains(payload.responseType())) {
+            missing.add("components");
+        }
+
         if (!missing.isEmpty()) {
             throw new PayloadValidationException(
                     "campos obrigatórios ausentes para " + payload.responseType(), missing, rawJson);
+        }
+
+        if (payload.usesComponentsV2()) {
+            var conflicting = new ArrayList<String>();
+            if (payload.content() != null && !payload.content().isBlank()) conflicting.add("content");
+            if (payload.embeds() != null && !payload.embeds().isEmpty()) conflicting.add("embeds");
+            if (!conflicting.isEmpty()) {
+                throw new PayloadValidationException(
+                        "components V2 não aceita content nem embeds", conflicting, rawJson);
+            }
         }
     }
 }

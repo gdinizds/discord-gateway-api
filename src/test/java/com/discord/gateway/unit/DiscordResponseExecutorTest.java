@@ -6,6 +6,9 @@ import com.discord.gateway.executor.InteractionHookRegistry;
 import com.discord.gateway.model.OutboundResponsePayload;
 import com.discord.gateway.relay.AttachmentDownloader;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.components.Component;
+import net.dv8tion.jda.api.components.MessageTopLevelComponent;
+import net.dv8tion.jda.api.components.container.Container;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
@@ -16,10 +19,14 @@ import net.dv8tion.jda.api.requests.restaction.WebhookMessageEditAction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
@@ -32,6 +39,7 @@ import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -224,6 +232,89 @@ class DiscordResponseExecutorTest {
 
         assertThat(result.success()).isFalse();
         assertThat(result.discordError()).contains("timeout");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void replyWithComponentsV2SendsComponentTreeWithFlag() {
+        var msgAction = mock(WebhookMessageCreateAction.class);
+        when(hook.sendMessageComponents(any(Collection.class))).thenReturn(msgAction);
+        var sent = message("sent-v2", "chan-1");
+        when(msgAction.submit()).thenReturn(CompletableFuture.completedFuture(sent));
+
+        var payload = new OutboundResponsePayload(
+                "REPLY", "token123", null, null, null, null, null, true, "corr-v2",
+                List.of(v2Container()), true);
+        var result = executor.execute(payload);
+
+        ArgumentCaptor<Collection<? extends MessageTopLevelComponent>> captor = ArgumentCaptor.forClass(Collection.class);
+        verify(hook).sendMessageComponents(captor.capture());
+        verify(msgAction).useComponentsV2(true);
+        verify(hook, never()).sendMessage(anyString());
+        assertThat(result.success()).isTrue();
+
+        var components = List.copyOf(captor.getValue());
+        assertThat(components).hasSize(1);
+        assertThat(components.getFirst().getType()).isEqualTo(Component.Type.CONTAINER);
+        var container = (Container) components.getFirst();
+        assertThat(container.getAccentColorRaw()).isEqualTo(0x3B82F6);
+        assertThat(container.getComponents()).extracting(Component::getType).containsExactly(
+                Component.Type.TEXT_DISPLAY, Component.Type.SEPARATOR, Component.Type.ACTION_ROW);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateWithComponentsV2ReplacesOriginal() {
+        var editAction = mock(WebhookMessageEditAction.class);
+        when(hook.editOriginalComponents(any(Collection.class))).thenReturn(editAction);
+        var edited = message("msg123", "chan-1");
+        when(editAction.submit()).thenReturn(CompletableFuture.completedFuture(edited));
+
+        var payload = new OutboundResponsePayload(
+                "UPDATE_MESSAGE", "token123", "msg123", null, null, null, null, true, "corr-v2",
+                List.of(v2Container()), null);
+        var result = executor.execute(payload);
+
+        verify(hook).editOriginalComponents(any(Collection.class));
+        verify(editAction).useComponentsV2(true);
+        verify(editAction).setReplace(true);
+        verify(hook, never()).editOriginal(anyString());
+        assertThat(result.success()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void channelReplyWithComponentsV2UsesSendMessageComponents() {
+        var channel = mock(GuildMessageChannel.class);
+        var createAction = mock(MessageCreateAction.class, RETURNS_SELF);
+        when(jda.getChannelById(GuildMessageChannel.class, "chan-1")).thenReturn(channel);
+        when(channel.sendMessageComponents(any(Collection.class))).thenReturn(createAction);
+        doReturn(CompletableFuture.completedFuture(message("bot-2", "chan-1"))).when(createAction).submit();
+
+        var payload = new OutboundResponsePayload(
+                "REPLY", null, "origin-2", "chan-1", null, null, null, true, "corr-v2",
+                List.of(v2Container()), true);
+        var result = executor.execute(payload);
+
+        assertThat(result.success()).isTrue();
+        verify(channel, never()).sendMessage(anyString());
+        verify(createAction).useComponentsV2(true);
+        verify(createAction).setMessageReference("origin-2");
+        verify(botMessageRegistry).register("origin-2", "bot-2");
+    }
+
+    private static Map<String, Object> v2Container() {
+        return Map.of(
+                "type", 17,
+                "accent_color", 0x3B82F6,
+                "components", List.of(
+                        Map.of("type", 10, "content", "## Clima em São Paulo"),
+                        Map.of("type", 14, "divider", true, "spacing", 1),
+                        Map.of("type", 1, "components", List.of(
+                                Map.of("type", 2, "style", "SECONDARY", "custom_id", "weather:prev:s1",
+                                        "label", "◀ Anterior", "disabled", true),
+                                Map.of("type", 2, "style", 1, "custom_id", "weather:next:s1",
+                                        "label", "Próximo ▶")))));
     }
 
     private static Message message(String id, String channelId) {

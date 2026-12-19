@@ -258,7 +258,16 @@ public class DiscordEventListener extends ListenerAdapter {
         MDC.put("has_attachments", "false");
         try {
             Map<String, Object> values = new HashMap<>();
-            for (var mapping : event.getValues()) values.put(mapping.getId(), mapping.getAsString());
+            for (var mapping : event.getValues()) {
+                Object value = switch (mapping.getType()) {
+                    case TEXT_INPUT -> mapping.getAsString();
+                    case STRING_SELECT -> mapping.getAsStringList();
+                    case RADIO_GROUP -> mapping.getAsOptionalString();
+                    case CHECKBOX -> mapping.getAsBoolean();
+                    default -> null;
+                };
+                if (value != null) values.put(mapping.getCustomId(), value);
+            }
 
             var payload = new DiscordEventPayload(
                     "INTERACTION_MODAL", correlationId, "normal",

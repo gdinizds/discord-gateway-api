@@ -8,7 +8,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import net.dv8tion.jda.api.entities.Guild;
-import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.entities.SelfMember;
 import net.dv8tion.jda.api.Permission;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +47,7 @@ public class GuildLifecycleServiceTest {
     @Test
     void shouldRegisterNewGuildOnJoin() throws Exception {
         Guild guild = mock(Guild.class);
-        Member selfMember = mock(Member.class);
+        SelfMember selfMember = mock(SelfMember.class);
 
         when(guild.getId()).thenReturn("g1");
         when(guild.getName()).thenReturn("Guild One");
@@ -75,7 +75,7 @@ public class GuildLifecycleServiceTest {
     @Test
     void shouldUpdateExistingGuildOnJoin() throws Exception {
         Guild guild = mock(Guild.class);
-        Member selfMember = mock(Member.class);
+        SelfMember selfMember = mock(SelfMember.class);
 
         when(guild.getId()).thenReturn("g2");
         when(guild.getName()).thenReturn("Guild Two");
